@@ -121,7 +121,8 @@ export const conversionSchema = z
         codePreferences: z
           .enum(['preserve_algorithm', 'optimize_safe', 'readable_verbose'])
           .default('preserve_algorithm'),
-        addComments: z.boolean().default(true)
+        addComments: z.boolean().default(true),
+        verifyComplexity: z.boolean().default(true)
       })
       .optional()
       .default({}),

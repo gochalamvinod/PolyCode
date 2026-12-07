@@ -45,7 +45,7 @@ export const validateAiResponseStructure = (rawResponse) => {
     throw new ApiError(502, 'AI provider returned an invalid non-object response.', 'MALFORMED_AI_RESPONSE');
   }
 
-  const { convertedCode, summary, explanation, warnings, assumptions, confidence } = rawResponse;
+  const { convertedCode, summary, explanation, warnings, assumptions, complexity, confidence } = rawResponse;
 
   if (typeof convertedCode !== 'string' || convertedCode.trim().length === 0) {
     throw new ApiError(
@@ -55,13 +55,51 @@ export const validateAiResponseStructure = (rawResponse) => {
     );
   }
 
+  const normalizedComplexity =
+    complexity && typeof complexity === 'object'
+      ? {
+          sourceTime: typeof complexity.sourceTime === 'string' ? complexity.sourceTime.trim() : '',
+          targetTime: typeof complexity.targetTime === 'string' ? complexity.targetTime.trim() : '',
+          sourceSpace: typeof complexity.sourceSpace === 'string' ? complexity.sourceSpace.trim() : '',
+          targetSpace: typeof complexity.targetSpace === 'string' ? complexity.targetSpace.trim() : '',
+          explanation: typeof complexity.explanation === 'string' ? complexity.explanation.trim() : ''
+        }
+      : null;
+
   return {
     convertedCode: convertedCode.trim(),
     summary: typeof summary === 'string' ? summary.trim() : 'Code converted successfully.',
     explanation: Array.isArray(explanation) ? explanation : [],
     warnings: Array.isArray(warnings) ? warnings : [],
     assumptions: Array.isArray(assumptions) ? assumptions : [],
+    complexity: normalizedComplexity,
     confidence: ['high', 'medium', 'low'].includes(confidence) ? confidence : 'high'
+  };
+};
+
+/**
+ * Validates the structured JSON returned by the AI complexity auditor
+ */
+export const validateComplexityAuditResponse = (rawAudit) => {
+  if (!rawAudit || typeof rawAudit !== 'object') {
+    return null;
+  }
+
+  if (typeof rawAudit.preservesTime !== 'boolean' || typeof rawAudit.preservesSpace !== 'boolean') {
+    return null;
+  }
+
+  return {
+    sourceTime: typeof rawAudit.sourceTime === 'string' ? rawAudit.sourceTime.trim() : '',
+    targetTime: typeof rawAudit.targetTime === 'string' ? rawAudit.targetTime.trim() : '',
+    sourceSpace: typeof rawAudit.sourceSpace === 'string' ? rawAudit.sourceSpace.trim() : '',
+    targetSpace: typeof rawAudit.targetSpace === 'string' ? rawAudit.targetSpace.trim() : '',
+    preservesTime: rawAudit.preservesTime,
+    preservesSpace: rawAudit.preservesSpace,
+    issues: Array.isArray(rawAudit.issues)
+      ? rawAudit.issues.filter((item) => typeof item === 'string' && item.trim().length > 0)
+      : [],
+    explanation: typeof rawAudit.explanation === 'string' ? rawAudit.explanation.trim() : ''
   };
 };
 

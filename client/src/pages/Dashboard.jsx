@@ -47,7 +47,8 @@ export const Dashboard = () => {
     conversionStyle: 'idiomatic',
     conversionDetail: 'detailed',
     codePreferences: 'preserve_algorithm',
-    addComments: true
+    addComments: true,
+    verifyComplexity: true
   });
   const [additionalInstructions, setAdditionalInstructions] = useState('');
 
@@ -264,6 +265,7 @@ export const Dashboard = () => {
           language={targetLanguage}
           isConverting={isConverting}
           confidence={conversionResult?.confidence}
+          complexityAnalysis={conversionResult?.complexityAnalysis}
           onSaveProject={user ? () => setIsSaveModalOpen(true) : null}
         />
       </div>

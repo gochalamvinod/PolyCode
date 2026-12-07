@@ -58,6 +58,10 @@ const conversionSchema = new mongoose.Schema(
       conversionStyle: { type: String, default: 'idiomatic' },
       conversionDetail: { type: String, default: 'detailed' },
       codePreferences: { type: String, default: 'preserve_algorithm' }
+    },
+    complexityAnalysis: {
+      type: mongoose.Schema.Types.Mixed,
+      default: null
     }
   },
   {

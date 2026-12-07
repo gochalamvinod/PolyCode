@@ -10,6 +10,7 @@ export const TargetEditor = ({
   language,
   isConverting = false,
   confidence = null,
+  complexityAnalysis = null,
   onSaveProject
 }) => {
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -68,6 +69,19 @@ export const TargetEditor = ({
           {confidence && (
             <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60 font-medium">
               {confidence} confidence
+            </span>
+          )}
+
+          {complexityAnalysis && (
+            <span
+              className={`hidden md:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono border font-medium ${
+                complexityAnalysis.status === 'verified'
+                  ? 'text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800/60'
+                  : 'text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800/60'
+              }`}
+              title={complexityAnalysis.summary}
+            >
+              {complexityAnalysis.target?.time} · {complexityAnalysis.target?.space}
             </span>
           )}
         </div>

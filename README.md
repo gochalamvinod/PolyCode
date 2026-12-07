@@ -8,23 +8,25 @@ PolyCode translates code bidirectionally across five major programming languages
 
 ## 🎯 Problem Statement
 
-- **Cross-Language Translation Is Time-Consuming & Error-Prone**: Rewriting algorithms manually across Python, Java, C, C++, and JavaScript often introduces type mismatches, broken control flow, and memory or library bugs, while executing untrusted code on a server poses security risks.
-- **Single-Key / Single-Provider Failures**: Depending on one AI provider or a single API key causes conversions to fail whenever quotas, rate limits, or invalid keys occur, with no option for users to supply and fall back across their own keys.
+- **Manual Code Translation Is Error-Prone**: Rewriting code across Python, Java, C, C++, and JavaScript often causes syntax mistakes, type mismatches, and logic bugs, while running untrusted user code on a server is unsafe.
+- **Hidden Performance Regressions**: AI code translators can accidentally make converted code slower or use more memory without warning.
+- **Single-Key / Single-Provider Failures**: Relying on one API key or provider causes conversions to fail whenever quotas, rate limits, or invalid keys occur, with no way for users to supply backup keys.
 
 ---
 
 ## 💡 Solution
 
-- **Safe AI Code Translation Workbench**: Translates code across 5 languages in dual Monaco editors without executing user code (`eval()`/shell), returning structured converted code, explanations, warnings, and heuristic syntax checks.
-- **User-Side Multi-Key Management** ([ApiKeysModal.jsx](client/src/components/conversion/ApiKeysModal.jsx)): Lets users add multiple keys for the same provider or across providers (`gemini`, `groq`, `anthropic`, `openai`, `openrouter`, `deepseek`, `mistral`, `custom`) in browser `localStorage` and reorder their priority.
-- **Automatic Sequential Fallback** ([aiService.js](server/services/aiService.js)): Tries enabled keys in order (`#1` downward), automatically moves to the next key on failure, masks secrets, and returns `"All API keys failed. Please check your API keys."` in [Dashboard.jsx](client/src/pages/Dashboard.jsx) if all keys fail.
+- **Safe AI Code Translation**: Translates code across five languages in side-by-side editors without executing user code on the server, returning the converted code along with explanations, warnings, and basic syntax checks.
+- **Complexity Preservation & Auto-Repair**: Checks that the translated code keeps the same time and space complexity as the original, and automatically fixes it if complexity drifts.
+- **User-Side Multi-Key Management**: Lets users add and prioritize multiple API keys across providers (Gemini, Groq, Anthropic, OpenAI, and more) directly in the browser.
+- **Automatic Fallback & Clear Errors**: Tries enabled API keys in priority order, switches to the next key if one fails, and shows `"All API keys failed. Please check your API keys."` if all keys fail.
 
 ---
 
 ## 🧪 Test Results
 
-- **Backend & Storage Tests (`npm --prefix server test`)**: **12/12 passed** across 5 suites in [aiFallback.test.js](server/tests/aiFallback.test.js) (with mocked `axios.post` and `localStorage`), covering key validation, multi-key/cross-provider fallback, secret masking, and the `"Please check your API keys"` failure response.
-- **Frontend Production Build (`npm --prefix client run build`)**: **Passed** (`vite build` transformed 1682 modules).
+- **Backend Tests (`npm --prefix server test`)**: **23/23 passed** across 7 suites (using mocked API and browser storage responses), verifying key validation, multi-key and cross-provider fallback, secret masking, `"Please check your API keys"` error handling, and time/space complexity checks and auto-repair.
+- **Frontend Production Build (`npm --prefix client run build`)**: **Passed** (built cleanly across 1682 modules).
 
 ---
 
@@ -49,14 +51,15 @@ PolyCode translates code bidirectionally across five major programming languages
   - **User-Side Multi-Key Management**: Add multiple API keys for the same provider or across providers directly in the frontend UI (`localStorage`-backed), reorder priority, and automatically fall back to the next key on failure.
   - **All-Keys-Failed Notice**: Surfaces `"All API keys failed. Please check your API keys."` with sanitized per-attempt failure diagnostics when every configured key fails.
 - **Dockable Code Inspection & Audit Panel**:
-  - **Overview**: High-level conversion summary and status.
+  - **Overview**: High-level conversion summary, syntax status, complexity parity, and AI engine metadata.
+  - **Complexity**: Side-by-side Source vs. Target Big-O time/space comparison, structural checklist, and **AI + Static Audited** / **Auto-repaired for parity** status badges.
   - **Explanations**: Step-by-step breakdown of idiomatic transformations and syntax mappings.
-  - **Warnings & Edge Cases**: Highlights language discrepancies, potential overflows, or library differences.
+  - **Warnings & Edge Cases**: Highlights language discrepancies, potential overflows, complexity drifts, or library differences.
   - **Assumptions**: Transparent record of assumptions made during translation.
 - **Conversion Preferences & Directives**:
   - Translation styles: *Idiomatic Conventions*, *Preserve Structure*, or *Simple & Clean*.
   - Explanation depth: *Detailed*, *With In-depth Explanations*, or *Basic*.
-  - Algorithm preservation switches and optional custom directives.
+  - Algorithm preservation, AI complexity audit & auto-repair toggle, and optional custom directives.
 - **Single Centralized Configuration**:
   - Only **one** `.env` file at the project root (`c:\Users\gocha\Desktop\PolyCode\.env`) controls the entire application.
 - **Hardened Security**:
@@ -124,12 +127,14 @@ PolyCode/
     ├── models/                  # User, Conversion, SavedProject schemas
     ├── routes/                  # Express routes under /api/v1/
     ├── services/
-│   │   ├── aiService.js         # Multi-provider adapter & sequential API key fallback
-│   │   ├── conversionService.js # End-to-end conversion orchestrator
-│   │   ├── promptService.js     # System & user prompt engineering
-│   │   └── validatorService.js  # Heuristic bracket and syntax validator
+    │   ├── aiService.js         # Multi-provider adapter & sequential API key fallback
+    │   ├── complexityService.js # Static Big-O structural analyzer & AI audit merger
+    │   ├── conversionService.js # End-to-end orchestrator + complexity repair loop
+    │   ├── promptService.js     # Translation, complexity audit, and repair prompts
+    │   └── validatorService.js  # Request, JSON structure, and syntax validators
     ├── tests/
-    │   └── aiFallback.test.js   # Unit & Express integration tests for key fallback
+    │   ├── aiFallback.test.js   # Unit & Express integration tests for key fallback
+    │   └── complexityService.test.js # Static + AI audit & auto-repair complexity tests
     ├── utils/                   # ApiError, ApiResponse standards
     ├── validators/              # Zod schemas
     ├── app.js                   # Express app configuration
@@ -276,7 +281,7 @@ All API responses follow a uniform contract:
 2. **Multi-Key Failover & Backoff Resilience**: Sequential failover across user-configured or server-configured API keys, plus up to 3 automatic retry attempts with incremental backoff delays when running in single-key Gemini mode (`503`/`429` surges).
 3. **HTTP-Only JWT Authentication**: Tokens stored in secure HttpOnly cookies protected against XSS.
 4. **Rate Limiting**: Defends endpoints against spamming and denial of service.
-5. **Heuristic Syntax Validation**: Analyzes target outputs for balanced brackets, braces, and syntax delimiters prior to returning results.
+5. **Heuristic Syntax & Complexity Parity Verification**: Analyzes target outputs for balanced brackets/delimiters and verifies time/space complexity parity via static structural checks plus AI semantic auditing (with automatic repair passes on drift).
 
 ---
 

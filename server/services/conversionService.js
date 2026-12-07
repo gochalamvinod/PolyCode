@@ -1,7 +1,77 @@
-import { validateConversionRequest, validateAiResponseStructure, validateTargetSyntax } from './validatorService.js';
-import { buildConversionPrompt } from './promptService.js';
+import {
+  validateConversionRequest,
+  validateAiResponseStructure,
+  validateTargetSyntax,
+  validateComplexityAuditResponse
+} from './validatorService.js';
+import {
+  verifyComplexityParity,
+  shouldRunAiComplexityAudit,
+  mergeAiAuditIntoComplexityAnalysis,
+  scoreComplexityAnalysis
+} from './complexityService.js';
+import {
+  buildConversionPrompt,
+  buildComplexityRepairPrompt,
+  buildComplexityAuditPrompt
+} from './promptService.js';
 import { requestAiConversion } from './aiService.js';
 import { Conversion } from '../models/Conversion.js';
+
+const MAX_COMPLEXITY_REPAIRS = 2;
+
+const evaluateComplexity = async ({
+  sourceCode,
+  sourceLanguage,
+  targetCode,
+  targetLanguage,
+  aiComplexity,
+  settings,
+  apiKeys
+}) => {
+  const staticAnalysis = verifyComplexityParity({
+    sourceCode,
+    sourceLanguage,
+    targetCode,
+    targetLanguage,
+    aiComplexity
+  });
+
+  if (
+    settings?.verifyComplexity === false ||
+    !shouldRunAiComplexityAudit({
+      sourceCode,
+      sourceLanguage,
+      targetCode,
+      targetLanguage,
+      staticAnalysis
+    })
+  ) {
+    return staticAnalysis;
+  }
+
+  try {
+    const auditPrompts = buildComplexityAuditPrompt({
+      sourceLanguage,
+      targetLanguage,
+      sourceCode,
+      convertedCode: targetCode
+    });
+
+    const { result: aiAudit } = await requestAiConversion({
+      systemPrompt: auditPrompts.systemPrompt,
+      userPrompt: auditPrompts.userPrompt,
+      apiKeys,
+      validateResponse: validateComplexityAuditResponse
+    });
+
+    return mergeAiAuditIntoComplexityAnalysis({ staticAnalysis, aiAudit });
+  } catch (auditErr) {
+    // Non-fatal: retain deterministic static parity analysis if audit call fails
+    console.warn(`[Complexity AI Audit Skipped] ${auditErr.message}`);
+    return staticAnalysis;
+  }
+};
 
 export const processCodeConversion = async ({
   sourceLanguage,
@@ -25,18 +95,98 @@ export const processCodeConversion = async ({
   });
 
   // Step 3 & 4: Request conversion from AI provider (with sequential API key fallback) & validate output
-  const { result: validatedAiOutput, meta: aiMetadata } = await requestAiConversion({
+  let { result: validatedAiOutput, meta: aiMetadata } = await requestAiConversion({
     systemPrompt,
     userPrompt,
     apiKeys,
     validateResponse: validateAiResponseStructure
   });
 
-  // Step 5: Heuristic target syntax verification
-  const syntaxCheck = validateTargetSyntax(validatedAiOutput.convertedCode, targetLanguage);
+  // Step 5: Heuristic target syntax & dual (static + AI) complexity parity verification
+  let syntaxCheck = validateTargetSyntax(validatedAiOutput.convertedCode, targetLanguage);
+  let complexityAnalysis = await evaluateComplexity({
+    sourceCode,
+    sourceLanguage,
+    targetCode: validatedAiOutput.convertedCode,
+    targetLanguage,
+    aiComplexity: validatedAiOutput.complexity,
+    settings,
+    apiKeys
+  });
+
+  // Step 5b: Enforce time/space complexity preservation via up to 2 targeted repair passes on drift
+  const needsRepair = (analysis) => {
+    const hasHashToTreeRegression = analysis.warnings.some((w) =>
+      w.includes('sorted tree container')
+    );
+    return (
+      analysis.status === 'mismatch' ||
+      (settings?.codePreferences !== 'optimize_safe' && hasHashToTreeRegression)
+    );
+  };
+
+  let repairAttempts = 0;
+  let currentScore = scoreComplexityAnalysis(complexityAnalysis);
+
+  while (needsRepair(complexityAnalysis) && repairAttempts < MAX_COMPLEXITY_REPAIRS) {
+    repairAttempts++;
+    try {
+      const repairPrompts = buildComplexityRepairPrompt({
+        sourceLanguage,
+        targetLanguage,
+        sourceCode,
+        previousTargetCode: validatedAiOutput.convertedCode,
+        complexityAnalysis,
+        settings,
+        additionalInstructions
+      });
+
+      const repairedResponse = await requestAiConversion({
+        systemPrompt: repairPrompts.systemPrompt,
+        userPrompt: repairPrompts.userPrompt,
+        apiKeys,
+        validateResponse: validateAiResponseStructure
+      });
+
+      const repairedSyntax = validateTargetSyntax(
+        repairedResponse.result.convertedCode,
+        targetLanguage
+      );
+      const repairedComplexity = await evaluateComplexity({
+        sourceCode,
+        sourceLanguage,
+        targetCode: repairedResponse.result.convertedCode,
+        targetLanguage,
+        aiComplexity: repairedResponse.result.complexity,
+        settings,
+        apiKeys
+      });
+
+      const repairedScore = scoreComplexityAnalysis(repairedComplexity);
+      if (repairedScore > currentScore || repairedComplexity.status === 'verified') {
+        validatedAiOutput = repairedResponse.result;
+        aiMetadata = repairedResponse.meta;
+        syntaxCheck = repairedSyntax;
+        complexityAnalysis = {
+          ...repairedComplexity,
+          autoRepaired: true,
+          repairAttempts
+        };
+        currentScore = repairedScore;
+      } else {
+        break;
+      }
+    } catch (repairErr) {
+      // Non-fatal: retain the best valid conversion and surface any complexity warning
+      console.warn(`[Complexity Repair #${repairAttempts} Skipped] ${repairErr.message}`);
+      break;
+    }
+  }
+
   const combinedWarnings = [
     ...validatedAiOutput.warnings,
-    ...syntaxCheck.warnings
+    ...syntaxCheck.warnings,
+    ...complexityAnalysis.warnings
   ];
 
   const resultData = {
@@ -54,6 +204,7 @@ export const processCodeConversion = async ({
     conversionStatus: 'completed',
     settings,
     syntaxValid: syntaxCheck.isValid,
+    complexityAnalysis,
     aiMetadata
   };
 
@@ -73,7 +224,8 @@ export const processCodeConversion = async ({
         assumptions: validatedAiOutput.assumptions,
         confidence: validatedAiOutput.confidence,
         conversionStatus: 'completed',
-        settings
+        settings,
+        complexityAnalysis
       });
       resultData._id = savedRecord._id;
       resultData.createdAt = savedRecord.createdAt;

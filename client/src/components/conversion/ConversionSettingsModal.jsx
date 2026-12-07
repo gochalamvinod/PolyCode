@@ -33,7 +33,8 @@ export const ConversionSettingsModal = ({
       conversionStyle: 'idiomatic',
       conversionDetail: 'detailed',
       codePreferences: 'preserve_algorithm',
-      addComments: true
+      addComments: true,
+      verifyComplexity: true
     });
     onUpdateInstructions('');
   };
@@ -144,6 +145,32 @@ export const ConversionSettingsModal = ({
             <div
               className={`bg-white w-4 h-4 rounded-full shadow-md transform transition-transform ${
                 settings.addComments ? 'translate-x-5' : 'translate-x-0'
+              }`}
+            />
+          </button>
+        </div>
+
+        {/* Strict Complexity Verification Toggle */}
+        <div className="flex items-center justify-between p-3 rounded-lg bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800">
+          <div>
+            <span className="font-semibold text-slate-900 dark:text-white block">AI Complexity Audit &amp; Auto-Repair</span>
+            <span className="text-[11px] text-slate-500">Run an AI + static complexity check and auto-rewrite if Big-O time or space drifts</span>
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              onUpdateSettings({
+                ...settings,
+                verifyComplexity: settings.verifyComplexity === false
+              })
+            }
+            className={`w-10 h-5 flex items-center rounded-full p-0.5 transition-colors shrink-0 ${
+              settings.verifyComplexity !== false ? 'bg-emerald-600' : 'bg-slate-300 dark:bg-slate-700'
+            }`}
+          >
+            <div
+              className={`bg-white w-4 h-4 rounded-full shadow-md transform transition-transform ${
+                settings.verifyComplexity !== false ? 'translate-x-5' : 'translate-x-0'
               }`}
             />
           </button>
