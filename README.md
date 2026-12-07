@@ -25,7 +25,7 @@ PolyCode translates code bidirectionally across five major programming languages
 
 ## 🧪 Test Results
 
-- **Backend Tests (`npm --prefix server test`)**: **23/23 passed** across 7 suites (using mocked API and browser storage responses), verifying key validation, multi-key and cross-provider fallback, secret masking, `"Please check your API keys"` error handling, and time/space complexity checks and auto-repair.
+- **Backend Tests (`npm --prefix server test`)**: **24/24 passed** across 7 suites (using mocked API and browser storage responses), verifying key validation, multi-key and cross-provider fallback, secret masking, `"Please check your API keys"` error handling, and time/space complexity checks and auto-repair.
 - **Frontend Production Build (`npm --prefix client run build`)**: **Passed** (built cleanly across 1682 modules).
 
 ---
@@ -52,7 +52,7 @@ PolyCode translates code bidirectionally across five major programming languages
   - **All-Keys-Failed Notice**: Surfaces `"All API keys failed. Please check your API keys."` with sanitized per-attempt failure diagnostics when every configured key fails.
 - **Dockable Code Inspection & Audit Panel**:
   - **Overview**: High-level conversion summary, syntax status, complexity parity, and AI engine metadata.
-  - **Complexity**: Side-by-side Source vs. Target Big-O time/space comparison, structural checklist, and **AI + Static Audited** / **Auto-repaired for parity** status badges.
+  - **Complexity**: Side-by-side Source vs. Target Big-O time/space comparison, structural checklist, and auto-repair parity status.
   - **Explanations**: Step-by-step breakdown of idiomatic transformations and syntax mappings.
   - **Warnings & Edge Cases**: Highlights language discrepancies, potential overflows, complexity drifts, or library differences.
   - **Assumptions**: Transparent record of assumptions made during translation.

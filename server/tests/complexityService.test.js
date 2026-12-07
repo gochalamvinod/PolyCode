@@ -577,4 +577,96 @@ describe('POST /api/v1/conversions complexityAnalysis integration', () => {
       await new Promise((resolve) => server.close(resolve));
     }
   });
+
+  it('uses AI complexity calculation directly for Java HashMap -> Python dict Two Sum without false O(1) space mismatch', async () => {
+    const server = http.createServer(app);
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address();
+
+    try {
+      postMock = mock.method(axios, 'post', async (_url, payload) => {
+        const sysMsg = payload.systemInstruction?.parts?.[0]?.text || '';
+        const wrapGemini = (obj) => ({
+          data: {
+            candidates: [
+              {
+                content: {
+                  parts: [{ text: JSON.stringify(obj) }]
+                }
+              }
+            ]
+          }
+        });
+
+        if (sysMsg.includes('algorithmic complexity auditor')) {
+          return wrapGemini({
+            sourceTime: 'O(n)',
+            targetTime: 'O(n)',
+            sourceSpace: 'O(n)',
+            targetSpace: 'O(n)',
+            preservesTime: true,
+            preservesSpace: true,
+            issues: [],
+            explanation: 'Both implementations use a hash-based map with O(n) time and O(n) auxiliary space.'
+          });
+        }
+
+        return wrapGemini({
+          convertedCode:
+            'def two_sum(nums, target):\n    num_map = {}\n    for i, num in enumerate(nums):\n        complement = target - num\n        if complement in num_map:\n            return [num_map[complement], i]\n        num_map[num] = i\n    return []',
+          summary: 'Converted Two Sum from Java to Python',
+          explanation: ['Replaced HashMap with Python dict'],
+          warnings: [],
+          assumptions: [],
+          complexity: {
+            sourceTime: 'O(n)',
+            targetTime: 'O(n)',
+            sourceSpace: 'O(n)',
+            targetSpace: 'O(n)',
+            explanation: 'Single pass with dictionary lookup.'
+          },
+          confidence: 'high'
+        });
+      });
+
+      const javaTwoSum = `
+import java.util.*;
+public class Solution {
+    public int[] twoSum(int[] nums, int target) {
+        Map<Integer, Integer> map = new HashMap<>();
+        for (int i = 0; i < nums.length; i++) {
+            int complement = target - nums[i];
+            if (map.containsKey(complement)) {
+                return new int[] { map.get(complement), i };
+            }
+            map.put(nums[i], i);
+        }
+        return new int[] {};
+    }
+}`;
+
+      const res = await fetch(`http://127.0.0.1:${port}/api/v1/conversions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sourceLanguage: 'java',
+          targetLanguage: 'python',
+          sourceCode: javaTwoSum,
+          apiKeys: [{ provider: 'gemini', apiKey: 'AIzaTestKey123456' }]
+        })
+      });
+
+      const json = await res.json();
+      assert.equal(res.status, 200);
+      assert.equal(json.data.complexityAnalysis.status, 'verified');
+      assert.equal(json.data.complexityAnalysis.spaceMatch, true);
+      assert.equal(json.data.complexityAnalysis.source.time, 'O(n)');
+      assert.equal(json.data.complexityAnalysis.source.space, 'O(n)');
+      assert.equal(json.data.complexityAnalysis.target.time, 'O(n)');
+      assert.equal(json.data.complexityAnalysis.target.space, 'O(n)');
+      assert.equal(json.data.complexityAnalysis.warnings.length, 0);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
 });

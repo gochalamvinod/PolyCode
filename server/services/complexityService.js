@@ -208,9 +208,11 @@ const LINEAR_ALLOC_PATTERNS = {
   python: [
     /\.append\s*\(/,
     /\.extend\s*\(/,
+    /\.add\s*\(/,
     /\[[^\]]*\bfor\b[^\]]*\]/,
     /\{[^}]*\bfor\b[^}]*\}/,
     /\b(?:dict|set|defaultdict|Counter)\s*\(/,
+    /=\s*\{\s*\}/,
     /\[[^\]]+\]\s*\*\s*[A-Za-z_]\w*/
   ],
   javascript: [
@@ -218,6 +220,7 @@ const LINEAR_ALLOC_PATTERNS = {
     /\bnew\s+Array\s*\(/,
     /\bnew\s+Map\b/,
     /\bnew\s+Set\b/,
+    /=\s*\{\s*\}/,
     /\.map\s*\(/,
     /\.filter\s*\(/,
     /\.slice\s*\(/,
@@ -246,7 +249,7 @@ const MATRIX_ALLOC_PATTERNS = [
 ];
 
 const HASH_CONTAINER_PATTERNS = {
-  python: [/\bdict\s*\(/, /\bset\s*\(/, /\bdefaultdict\b/, /\bCounter\b/, /\{[^}:]+:[^}]*\}/],
+  python: [/\bdict\s*\(/, /\bset\s*\(/, /\bdefaultdict\b/, /\bCounter\b/, /=\s*\{\s*\}/, /\{[^}:]+:[^}]*\}/],
   javascript: [/\bnew\s+Map\b/, /\bnew\s+Set\b/],
   java: [/\bHashMap\b/, /\bHashSet\b/],
   c: [],
@@ -898,46 +901,131 @@ export const shouldRunAiComplexityAudit = ({
 };
 
 /**
- * Merges the AI Complexity Auditor findings into the deterministic static analysis.
+ * Builds complexity analysis directly from the conversion AI's reported complexity block
+ * when the separate AI audit pass is skipped or unavailable.
+ */
+export const buildComplexityFromAiEstimate = ({ staticAnalysis, aiComplexity }) => {
+  if (
+    !aiComplexity ||
+    (!aiComplexity.sourceTime && !aiComplexity.targetTime && !aiComplexity.sourceSpace && !aiComplexity.targetSpace)
+  ) {
+    return staticAnalysis;
+  }
+
+  const sourceTime = aiComplexity.sourceTime || staticAnalysis.source.time;
+  const targetTime = aiComplexity.targetTime || staticAnalysis.target.time;
+  const sourceSpace = aiComplexity.sourceSpace || staticAnalysis.source.space;
+  const targetSpace = aiComplexity.targetSpace || staticAnalysis.target.space;
+
+  const timeMatch = normalizeBigO(sourceTime) === normalizeBigO(targetTime);
+  const spaceMatch = normalizeBigO(sourceSpace) === normalizeBigO(targetSpace);
+
+  const warnings = [];
+  if (!timeMatch) {
+    warnings.push(`Time complexity shifted from ${sourceTime} to ${targetTime}.`);
+  }
+  if (!spaceMatch) {
+    warnings.push(`Space complexity shifted from ${sourceSpace} to ${targetSpace}.`);
+  }
+
+  const status = !timeMatch || !spaceMatch ? 'mismatch' : 'verified';
+  const summary =
+    status === 'verified'
+      ? `Verified matching complexity: Time ${targetTime}, Space ${targetSpace}.`
+      : `Complexity check flagged ${warnings.length} issue${warnings.length === 1 ? '' : 's'} (${sourceTime}/${sourceSpace} vs ${targetTime}/${targetSpace}).`;
+
+  const checks = [
+    {
+      id: 'time',
+      label: 'Time Complexity Parity',
+      passed: timeMatch,
+      detail: `${sourceTime} -> ${targetTime}`
+    },
+    {
+      id: 'space',
+      label: 'Space Complexity Parity',
+      passed: spaceMatch,
+      detail: `${sourceSpace} -> ${targetSpace}`
+    },
+    ...(staticAnalysis.checks || []).filter((c) => c.id === 'loops' || c.id === 'recursion')
+  ];
+
+  return {
+    ...staticAnalysis,
+    status,
+    timeMatch,
+    spaceMatch,
+    aiComplexityMatch: timeMatch && spaceMatch,
+    aiAudited: false,
+    source: {
+      ...staticAnalysis.source,
+      time: sourceTime,
+      space: sourceSpace,
+      aiTime: sourceTime,
+      aiSpace: sourceSpace
+    },
+    target: {
+      ...staticAnalysis.target,
+      time: targetTime,
+      space: targetSpace,
+      aiTime: targetTime,
+      aiSpace: targetSpace
+    },
+    explanation: aiComplexity.explanation || staticAnalysis.explanation,
+    checks,
+    warnings,
+    summary
+  };
+};
+
+/**
+ * Merges the AI Complexity Auditor findings as the authoritative complexity calculation.
  */
 export const mergeAiAuditIntoComplexityAnalysis = ({ staticAnalysis, aiAudit }) => {
   if (!aiAudit) {
     return staticAnalysis;
   }
 
-  const timeMatch = staticAnalysis.timeMatch && aiAudit.preservesTime;
-  const spaceMatch = staticAnalysis.spaceMatch && aiAudit.preservesSpace;
-  const aiAuditPassed = aiAudit.preservesTime && aiAudit.preservesSpace;
+  const sourceTime = aiAudit.sourceTime || staticAnalysis.source.time;
+  const targetTime = aiAudit.targetTime || staticAnalysis.target.time;
+  const sourceSpace = aiAudit.sourceSpace || staticAnalysis.source.space;
+  const targetSpace = aiAudit.targetSpace || staticAnalysis.target.space;
 
-  const warningSet = new Set(staticAnalysis.warnings || []);
-  for (const issue of aiAudit.issues || []) {
-    warningSet.add(issue);
+  const timeMatch = aiAudit.preservesTime;
+  const spaceMatch = aiAudit.preservesSpace;
+  const aiAuditPassed = timeMatch && spaceMatch;
+
+  const warningSet = new Set(aiAudit.issues || []);
+  if (!timeMatch && warningSet.size === 0) {
+    warningSet.add(`Time complexity shifted from ${sourceTime} to ${targetTime}.`);
   }
-  if (!aiAudit.preservesTime && (!aiAudit.issues || aiAudit.issues.length === 0)) {
-    warningSet.add(
-      `AI Complexity Audit flagged time complexity drift (${aiAudit.sourceTime || staticAnalysis.source.time} -> ${aiAudit.targetTime || staticAnalysis.target.time}).`
-    );
-  }
-  if (!aiAudit.preservesSpace && (!aiAudit.issues || aiAudit.issues.length === 0)) {
-    warningSet.add(
-      `AI Complexity Audit flagged space complexity drift (${aiAudit.sourceSpace || staticAnalysis.source.space} -> ${aiAudit.targetSpace || staticAnalysis.target.space}).`
-    );
+  if (!spaceMatch && (!aiAudit.issues || aiAudit.issues.length === 0)) {
+    warningSet.add(`Space complexity shifted from ${sourceSpace} to ${targetSpace}.`);
   }
 
   const warnings = Array.from(warningSet);
   const checks = [
-    ...(staticAnalysis.checks || []).map((c) => {
-      if (c.id === 'time') return { ...c, passed: timeMatch };
-      if (c.id === 'space') return { ...c, passed: spaceMatch };
-      return c;
-    }),
     {
-      id: 'ai_audit',
-      label: 'AI Semantic Complexity Audit',
-      passed: aiAuditPassed,
-      detail: aiAuditPassed
-        ? `Time ${aiAudit.targetTime || staticAnalysis.target.time}, Space ${aiAudit.targetSpace || staticAnalysis.target.space}`
-        : `Drift detected (${aiAudit.sourceTime || staticAnalysis.source.time} / ${aiAudit.sourceSpace || staticAnalysis.source.space} -> ${aiAudit.targetTime || staticAnalysis.target.time} / ${aiAudit.targetSpace || staticAnalysis.target.space})`
+      id: 'time',
+      label: 'Time Complexity Parity',
+      passed: timeMatch,
+      detail: `${sourceTime} -> ${targetTime}`
+    },
+    {
+      id: 'space',
+      label: 'Space Complexity Parity',
+      passed: spaceMatch,
+      detail: `${sourceSpace} -> ${targetSpace}`
+    },
+    ...(staticAnalysis.checks || []).filter((c) => c.id === 'loops' || c.id === 'recursion'),
+    {
+      id: 'guards',
+      label: 'Algorithmic Parity Check',
+      passed: aiAuditPassed && warnings.length === 0,
+      detail:
+        aiAuditPassed && warnings.length === 0
+          ? `Time ${targetTime}, Space ${targetSpace}`
+          : `${warnings.length} regression${warnings.length === 1 ? '' : 's'} detected`
     }
   ];
 
@@ -948,13 +1036,10 @@ export const mergeAiAuditIntoComplexityAnalysis = ({ staticAnalysis, aiAudit }) 
     status = 'warning';
   }
 
-  const resolvedTargetTime = aiAudit.targetTime || staticAnalysis.target.time;
-  const resolvedTargetSpace = aiAudit.targetSpace || staticAnalysis.target.space;
-
   const summary =
     status === 'verified'
-      ? `Verified by static + AI complexity audit: Time ${resolvedTargetTime}, Space ${resolvedTargetSpace}.`
-      : `Complexity audit flagged ${warnings.length} issue${warnings.length === 1 ? '' : 's'} (${aiAudit.sourceTime || staticAnalysis.source.time}/${aiAudit.sourceSpace || staticAnalysis.source.space} vs ${resolvedTargetTime}/${resolvedTargetSpace}).`;
+      ? `Verified matching complexity: Time ${targetTime}, Space ${targetSpace}.`
+      : `Complexity check flagged ${warnings.length} issue${warnings.length === 1 ? '' : 's'} (${sourceTime}/${sourceSpace} vs ${targetTime}/${targetSpace}).`;
 
   return {
     ...staticAnalysis,
@@ -965,13 +1050,17 @@ export const mergeAiAuditIntoComplexityAnalysis = ({ staticAnalysis, aiAudit }) 
     aiAudited: true,
     source: {
       ...staticAnalysis.source,
-      aiTime: aiAudit.sourceTime || staticAnalysis.source.aiTime,
-      aiSpace: aiAudit.sourceSpace || staticAnalysis.source.aiSpace
+      time: sourceTime,
+      space: sourceSpace,
+      aiTime: sourceTime,
+      aiSpace: sourceSpace
     },
     target: {
       ...staticAnalysis.target,
-      aiTime: aiAudit.targetTime || staticAnalysis.target.aiTime,
-      aiSpace: aiAudit.targetSpace || staticAnalysis.target.aiSpace
+      time: targetTime,
+      space: targetSpace,
+      aiTime: targetTime,
+      aiSpace: targetSpace
     },
     explanation: aiAudit.explanation || staticAnalysis.explanation,
     checks,

@@ -90,10 +90,10 @@ export const ConversionResult = ({ result }) => {
                   ? 'text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800/50'
                   : 'text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800/50'
               }`}
-              title="Inspect static time & space complexity comparison"
+              title="Inspect time & space complexity comparison"
             >
               <Activity className="w-3 h-3" />
-              {complexityAnalysis.target?.time} · {complexityAnalysis.target?.space}
+              Time: {complexityAnalysis.target?.time} · Space: {complexityAnalysis.target?.space}
             </button>
           )}
 
@@ -181,11 +181,6 @@ export const ConversionResult = ({ result }) => {
                 <div className="space-y-0.5">
                   <div className="font-semibold flex flex-wrap items-center gap-2">
                     <span>{complexityAnalysis.summary}</span>
-                    {complexityAnalysis.aiAudited && (
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-blue-100 dark:bg-blue-900/50 text-blue-700 dark:text-blue-300 border border-blue-300/60 dark:border-blue-700/60">
-                        AI + Static Audited
-                      </span>
-                    )}
                     {complexityAnalysis.autoRepaired && (
                       <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300 border border-emerald-300/60 dark:border-emerald-700/60">
                         Auto-repaired for parity
@@ -209,17 +204,15 @@ export const ConversionResult = ({ result }) => {
                   >
                     <div className="font-semibold text-slate-900 dark:text-white">{side.title}</div>
                     <div className="flex justify-between">
-                      <span className="text-slate-500">Static Time:</span>
+                      <span className="text-slate-500">Time Complexity:</span>
                       <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">
                         {side.data?.time}
-                        {side.data?.aiTime ? ` (AI: ${side.data.aiTime})` : ''}
                       </span>
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-slate-500">Static Space:</span>
+                      <span className="text-slate-500">Space Complexity:</span>
                       <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">
                         {side.data?.space}
-                        {side.data?.aiSpace ? ` (AI: ${side.data.aiSpace})` : ''}
                       </span>
                     </div>
                     <div className="flex justify-between">
@@ -254,9 +247,7 @@ export const ConversionResult = ({ result }) => {
               )}
 
               <p className="text-[10px] text-slate-400">
-                {complexityAnalysis.aiAudited
-                  ? 'Verified via deterministic structural scan plus independent AI semantic complexity audit—untrusted user code is never executed.'
-                  : 'Static structural parity check (loop nesting, recursion, allocations, and data-structure operations)—untrusted user code is never executed.'}
+                Complexity parity is evaluated without executing untrusted user code.
               </p>
             </div>
           )}

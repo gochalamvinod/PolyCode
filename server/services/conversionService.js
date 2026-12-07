@@ -7,6 +7,7 @@ import {
 import {
   verifyComplexityParity,
   shouldRunAiComplexityAudit,
+  buildComplexityFromAiEstimate,
   mergeAiAuditIntoComplexityAnalysis,
   scoreComplexityAnalysis
 } from './complexityService.js';
@@ -47,7 +48,7 @@ const evaluateComplexity = async ({
       staticAnalysis
     })
   ) {
-    return staticAnalysis;
+    return buildComplexityFromAiEstimate({ staticAnalysis, aiComplexity });
   }
 
   try {
@@ -67,9 +68,9 @@ const evaluateComplexity = async ({
 
     return mergeAiAuditIntoComplexityAnalysis({ staticAnalysis, aiAudit });
   } catch (auditErr) {
-    // Non-fatal: retain deterministic static parity analysis if audit call fails
+    // Non-fatal: fall back to the conversion AI's complexity block (or static estimate if absent)
     console.warn(`[Complexity AI Audit Skipped] ${auditErr.message}`);
-    return staticAnalysis;
+    return buildComplexityFromAiEstimate({ staticAnalysis, aiComplexity });
   }
 };
 

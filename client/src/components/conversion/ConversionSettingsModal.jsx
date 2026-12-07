@@ -153,8 +153,8 @@ export const ConversionSettingsModal = ({
         {/* Strict Complexity Verification Toggle */}
         <div className="flex items-center justify-between p-3 rounded-lg bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800">
           <div>
-            <span className="font-semibold text-slate-900 dark:text-white block">AI Complexity Audit &amp; Auto-Repair</span>
-            <span className="text-[11px] text-slate-500">Run an AI + static complexity check and auto-rewrite if Big-O time or space drifts</span>
+            <span className="font-semibold text-slate-900 dark:text-white block">Complexity Audit &amp; Auto-Repair</span>
+            <span className="text-[11px] text-slate-500">Verify Big-O time and space complexity parity and auto-rewrite if complexity drifts</span>
           </div>
           <button
             type="button"
