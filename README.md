@@ -6,6 +6,28 @@ PolyCode translates code bidirectionally across five major programming languages
 
 ---
 
+## 🎯 Problem Statement
+
+- **Cross-Language Translation Is Time-Consuming & Error-Prone**: Rewriting algorithms manually across Python, Java, C, C++, and JavaScript often introduces type mismatches, broken control flow, and memory or library bugs, while executing untrusted code on a server poses security risks.
+- **Single-Key / Single-Provider Failures**: Depending on one AI provider or a single API key causes conversions to fail whenever quotas, rate limits, or invalid keys occur, with no option for users to supply and fall back across their own keys.
+
+---
+
+## 💡 Solution
+
+- **Safe AI Code Translation Workbench**: Translates code across 5 languages in dual Monaco editors without executing user code (`eval()`/shell), returning structured converted code, explanations, warnings, and heuristic syntax checks.
+- **User-Side Multi-Key Management** ([ApiKeysModal.jsx](client/src/components/conversion/ApiKeysModal.jsx)): Lets users add multiple keys for the same provider or across providers (`gemini`, `groq`, `anthropic`, `openai`, `openrouter`, `deepseek`, `mistral`, `custom`) in browser `localStorage` and reorder their priority.
+- **Automatic Sequential Fallback** ([aiService.js](server/services/aiService.js)): Tries enabled keys in order (`#1` downward), automatically moves to the next key on failure, masks secrets, and returns `"All API keys failed. Please check your API keys."` in [Dashboard.jsx](client/src/pages/Dashboard.jsx) if all keys fail.
+
+---
+
+## 🧪 Test Results
+
+- **Backend & Storage Tests (`npm --prefix server test`)**: **12/12 passed** across 5 suites in [aiFallback.test.js](server/tests/aiFallback.test.js) (with mocked `axios.post` and `localStorage`), covering key validation, multi-key/cross-provider fallback, secret masking, and the `"Please check your API keys"` failure response.
+- **Frontend Production Build (`npm --prefix client run build`)**: **Passed** (`vite build` transformed 1682 modules).
+
+---
+
 ## 🌟 Key Features
 
 - **Multi-Language Bidirectional Translation**: Convert code seamlessly across Python, Java, JavaScript, C, and C++.
@@ -22,8 +44,10 @@ PolyCode translates code bidirectionally across five major programming languages
 - **AI Engine Powered by Google Gemini Flash Lite**:
   - Configured with Google's high-speed **`gemini-3.1-flash-lite`** model.
   - Built-in **exponential backoff retry loop** to seamlessly absorb transient Google 503 high-demand surges.
-- **Pluggable AI Adapter Architecture**:
-  - Switch between **Google Gemini**, **Groq**, **OpenAI**, **Anthropic Claude**, or offline local **Ollama** simply by changing environment variables.
+- **Pluggable AI Adapter & Multi-Key Failover**:
+  - Switch between **Google Gemini**, **Groq**, **OpenAI**, **Anthropic Claude**, **OpenRouter**, **DeepSeek**, **Mistral**, **Custom OpenAI-compatible endpoints**, or offline local **Ollama**.
+  - **User-Side Multi-Key Management**: Add multiple API keys for the same provider or across providers directly in the frontend UI (`localStorage`-backed), reorder priority, and automatically fall back to the next key on failure.
+  - **All-Keys-Failed Notice**: Surfaces `"All API keys failed. Please check your API keys."` with sanitized per-attempt failure diagnostics when every configured key fails.
 - **Dockable Code Inspection & Audit Panel**:
   - **Overview**: High-level conversion summary and status.
   - **Explanations**: Step-by-step breakdown of idiomatic transformations and syntax mappings.
@@ -56,7 +80,7 @@ PolyCode translates code bidirectionally across five major programming languages
 - **Node.js** (ES Modules: `"type": "module"`)
 - **Express.js 4**
 - **MongoDB** & **Mongoose 8**
-- **Google GenAI SDK** (`@google/genai` & REST fallback)
+- **Axios** (Multi-provider REST client for Gemini, OpenAI-compatible APIs, and Anthropic)
 - **Zod 3** (Request validation)
 - **Helmet**, **CORS**, **Express Rate Limit**, **Cookie-Parser**
 
@@ -75,13 +99,14 @@ PolyCode/
 │   ├── src/
 │   │   ├── components/
 │   │   │   ├── common/          # Button, Modal, Loader, Toast
-│   │   │   ├── conversion/      # Controls, Result Inspection, Settings Modal
+│   │   │   ├── conversion/      # Controls, Result Inspection, Settings & API Keys Modals
 │   │   │   ├── editor/          # Monaco CodeEditor, Source & Target Editor panels
 │   │   │   └── layout/          # Navbar, Footer
-│   │   ├── config/              # Supported languages, Monaco IDs, sample snippets
+│   │   ├── config/              # Supported languages, AI providers, Monaco IDs, sample snippets
 │   │   ├── context/             # ThemeContext (Light/Dark), AuthContext, ToastContext
 │   │   ├── pages/               # Dashboard, History, Projects, Login, Register
 │   │   ├── services/            # Axios API clients
+│   │   ├── utils/               # Client API key localStorage & payload helpers
 │   │   ├── App.jsx              # Application router & context wrappers
 │   │   ├── index.css            # Theme tokens, custom scrollbars & utilities
 │   │   └── main.jsx             # React DOM entry point
@@ -99,10 +124,12 @@ PolyCode/
     ├── models/                  # User, Conversion, SavedProject schemas
     ├── routes/                  # Express routes under /api/v1/
     ├── services/
-    │   ├── aiService.js         # Multi-provider adapter (Gemini Flash Lite, OpenAI, Groq, Ollama)
-    │   ├── conversionService.js # End-to-end conversion orchestrator
-    │   ├── promptService.js     # System & user prompt engineering
-    │   └── validatorService.js  # Heuristic bracket and syntax validator
+│   │   ├── aiService.js         # Multi-provider adapter & sequential API key fallback
+│   │   ├── conversionService.js # End-to-end conversion orchestrator
+│   │   ├── promptService.js     # System & user prompt engineering
+│   │   └── validatorService.js  # Heuristic bracket and syntax validator
+    ├── tests/
+    │   └── aiFallback.test.js   # Unit & Express integration tests for key fallback
     ├── utils/                   # ApiError, ApiResponse standards
     ├── validators/              # Zod schemas
     ├── app.js                   # Express app configuration
@@ -192,15 +219,21 @@ The client will be served directly by Express at **`http://localhost:5000`**.
 
 ## 🤖 Supported AI Providers
 
-PolyCode provides a provider-agnostic AI adapter in `server/services/aiService.js`. You can switch providers at any time in `.env`:
+PolyCode provides a provider-agnostic AI adapter in `server/services/aiService.js` (`AI_PROVIDERS` in `server/config/aiConfig.js`). You can configure keys **directly in the frontend UI** (via the **API Keys** modal) or via server `.env` variables:
 
-| Provider | Environment Configuration | Notes |
+| Provider | Environment Configuration | Default Model |
 | :--- | :--- | :--- |
-| **Google Gemini** *(Configured)* | `AI_PROVIDER=gemini`<br>`AI_MODEL=gemini-3.1-flash-lite`<br>`AI_API_KEY=your_key` | High-speed translation with automatic backoff retry on high-demand surges |
-| **Groq Cloud** | `AI_PROVIDER=groq`<br>`AI_MODEL=llama-3.3-70b-versatile`<br>`AI_API_KEY=your_key` | Sub-second ultra-fast inference |
-| **OpenAI** | `AI_PROVIDER=openai`<br>`AI_MODEL=gpt-4o-mini`<br>`AI_API_KEY=your_key` | Standard OpenAI structured output |
-| **Anthropic** | `AI_PROVIDER=anthropic`<br>`AI_MODEL=claude-3-5-sonnet-20241022`<br>`AI_API_KEY=your_key` | Deep reasoning for complex systems code |
-| **Ollama (Local)** | `AI_PROVIDER=ollama`<br>`AI_MODEL=codellama`<br>`AI_BASE_URL=http://localhost:11434/v1/chat/completions` | Free, fully offline local LLM execution |
+| **Google Gemini** *(Default)* | `AI_PROVIDER=gemini`<br>`AI_API_KEY=your_key` | `gemini-3.1-flash-lite` |
+| **Groq Cloud** | `AI_PROVIDER=groq`<br>`AI_API_KEY=your_key` | `llama-3.3-70b-versatile` |
+| **Anthropic** | `AI_PROVIDER=anthropic`<br>`AI_API_KEY=your_key` | `claude-3-5-sonnet-20241022` |
+| **OpenAI** | `AI_PROVIDER=openai`<br>`AI_API_KEY=your_key` | `gpt-4o-mini` |
+| **OpenRouter** | `AI_PROVIDER=openrouter`<br>`AI_API_KEY=your_key` | `openai/gpt-4o-mini` |
+| **DeepSeek** | `AI_PROVIDER=deepseek`<br>`AI_API_KEY=your_key` | `deepseek-chat` |
+| **Mistral** | `AI_PROVIDER=mistral`<br>`AI_API_KEY=your_key` | `mistral-small-latest` |
+| **Ollama (Local)** | `AI_PROVIDER=ollama`<br>`AI_BASE_URL=http://localhost:11434/v1/chat/completions` | `codellama` |
+| **Custom (OpenAI-Compatible)** | `AI_PROVIDER=custom`<br>`AI_BASE_URL=https://...`<br>`AI_API_KEY=your_key` | `default` |
+
+> **Server-side fallback variables:** You can also pass comma-separated keys in `AI_API_KEY` / `AI_API_KEYS` or set secondary provider variables (`GEMINI_API_KEY`, `GROQ_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, `MISTRAL_API_KEY`) in `.env` when no client keys are supplied.
 
 ---
 
@@ -227,7 +260,7 @@ All API responses follow a uniform contract:
 **Key Endpoints:**
 - `GET  /api/v1/health` — System status, database health, uptime, and AI provider status
 - `GET  /api/v1/languages` — Matrix of supported languages, capabilities, and Monaco IDs
-- `POST /api/v1/conversions` — Core translation endpoint (supports guest and authenticated modes)
+- `POST /api/v1/conversions` — Core translation endpoint (supports guest/authenticated modes and optional `apiKeys` fallback chain array; returns `502` `ALL_API_KEYS_FAILED` if all supplied keys fail)
 - `GET  /api/v1/conversions` — Paginated history of conversions with search and filter
 - `DELETE /api/v1/conversions/:id` — Delete a conversion record
 - `POST /api/v1/projects` — Save code conversions to permanent projects library
@@ -240,7 +273,7 @@ All API responses follow a uniform contract:
 ## 🛡️ Security & Reliability
 
 1. **Strict Code Sandboxing**: Input and converted code are treated strictly as data strings. No `eval()`, no shell script execution, and no uncontained dynamic execution occurs.
-2. **Exponential Backoff Resilience**: Up to 3 automatic retry attempts with incremental backoff delays handle upstream provider capacity constraints (e.g., Google 503 surges).
+2. **Multi-Key Failover & Backoff Resilience**: Sequential failover across user-configured or server-configured API keys, plus up to 3 automatic retry attempts with incremental backoff delays when running in single-key Gemini mode (`503`/`429` surges).
 3. **HTTP-Only JWT Authentication**: Tokens stored in secure HttpOnly cookies protected against XSS.
 4. **Rate Limiting**: Defends endpoints against spamming and denial of service.
 5. **Heuristic Syntax Validation**: Analyzes target outputs for balanced brackets, braces, and syntax delimiters prior to returning results.
