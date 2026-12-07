@@ -1,11 +1,16 @@
 import axios from 'axios';
-import { aiConfig } from '../config/aiConfig.js';
+import {
+  aiConfig,
+  AI_PROVIDERS,
+  getDefaultModelForProvider,
+  getServerKeyCandidates
+} from '../config/aiConfig.js';
 import { ApiError } from '../utils/ApiError.js';
 
 /**
  * Strips markdown code fences if LLM accidentally wrapped JSON
  */
-const extractJsonFromText = (rawText) => {
+export const extractJsonFromText = (rawText) => {
   if (!rawText) return null;
   let text = rawText.trim();
 
@@ -33,12 +38,31 @@ const extractJsonFromText = (rawText) => {
   }
 };
 
+export const maskApiKey = (apiKey) => {
+  if (!apiKey || typeof apiKey !== 'string') return '';
+  const trimmed = apiKey.trim();
+  if (trimmed.length <= 8) return '***';
+  return `${trimmed.slice(0, 4)}...${trimmed.slice(-4)}`;
+};
+
+export const sanitizeErrorMessage = (rawMessage, apiKey = '') => {
+  let msg = String(rawMessage || 'Unknown AI provider error');
+  msg = msg.replace(/([?&]key=)[^&\s"']+/gi, '$1***');
+  if (apiKey && apiKey.trim().length > 0) {
+    const trimmed = apiKey.trim();
+    const masked = maskApiKey(trimmed);
+    msg = msg.split(trimmed).join(masked);
+  }
+  return msg;
+};
+
 /**
  * Call Google Gemini API
  */
-const callGemini = async ({ systemPrompt, userPrompt }) => {
-  const model = aiConfig.model || 'gemini-3.1-flash-lite';
-  const url = `${aiConfig.baseUrl || 'https://generativelanguage.googleapis.com/v1beta'}/models/${model}:generateContent?key=${aiConfig.apiKey}`;
+const callGemini = async ({ systemPrompt, userPrompt, apiKey, model, baseUrl, allowRetry = false }) => {
+  const resolvedModel = model || AI_PROVIDERS.gemini.defaultModel;
+  const endpointBase = (baseUrl || AI_PROVIDERS.gemini.endpoint).replace(/\/+$/, '');
+  const url = `${endpointBase}/models/${encodeURIComponent(resolvedModel)}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
   const payload = {
     contents: [
@@ -56,8 +80,9 @@ const callGemini = async ({ systemPrompt, userPrompt }) => {
     }
   };
 
+  const maxAttempts = allowRetry ? 3 : 1;
   let lastError;
-  for (let attempt = 1; attempt <= 3; attempt++) {
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
       const response = await axios.post(url, payload, {
         headers: { 'Content-Type': 'application/json' },
@@ -73,9 +98,9 @@ const callGemini = async ({ systemPrompt, userPrompt }) => {
     } catch (err) {
       lastError = err;
       const status = err.response?.status;
-      const msg = err.response?.data?.error?.message || err.message || '';
-      // If temporary high demand, rate limit, or network blip, retry with backoff
-      if ((status === 503 || status === 429 || msg.includes('high demand')) && attempt < 3) {
+      const msg = sanitizeErrorMessage(err.response?.data?.error?.message || err.message || '', apiKey);
+      // If single-key mode hits temporary high demand or rate limit, retry with backoff
+      if (allowRetry && (status === 503 || status === 429 || msg.includes('high demand')) && attempt < maxAttempts) {
         console.warn(`[Gemini Retry] Attempt ${attempt} encountered: ${msg}. Retrying in ${attempt * 1.5}s...`);
         await new Promise((resolve) => setTimeout(resolve, attempt * 1500));
         continue;
@@ -87,14 +112,21 @@ const callGemini = async ({ systemPrompt, userPrompt }) => {
 };
 
 /**
- * Call OpenAI or OpenAI-Compatible API (OpenAI, Groq, Custom)
+ * Call OpenAI or OpenAI-Compatible API (OpenAI, Groq, OpenRouter, DeepSeek, Mistral, Ollama, Custom)
  */
-const callOpenAICompatible = async ({ systemPrompt, userPrompt, endpoint, defaultModel, extraHeaders = {} }) => {
-  const model = aiConfig.model || defaultModel;
-  const url = aiConfig.baseUrl || endpoint;
+const callOpenAICompatible = async ({
+  systemPrompt,
+  userPrompt,
+  apiKey,
+  model,
+  endpoint,
+  defaultModel,
+  extraHeaders = {}
+}) => {
+  const resolvedModel = model || defaultModel;
 
   const payload = {
-    model,
+    model: resolvedModel,
     messages: [
       { role: 'system', content: systemPrompt },
       { role: 'user', content: userPrompt }
@@ -105,11 +137,11 @@ const callOpenAICompatible = async ({ systemPrompt, userPrompt, endpoint, defaul
 
   const headers = {
     'Content-Type': 'application/json',
-    ...(aiConfig.apiKey ? { Authorization: `Bearer ${aiConfig.apiKey}` } : {}),
+    ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
     ...extraHeaders
   };
 
-  const response = await axios.post(url, payload, {
+  const response = await axios.post(endpoint, payload, {
     headers,
     timeout: aiConfig.timeoutMs
   });
@@ -125,12 +157,13 @@ const callOpenAICompatible = async ({ systemPrompt, userPrompt, endpoint, defaul
 /**
  * Call Anthropic Claude API
  */
-const callAnthropic = async ({ systemPrompt, userPrompt }) => {
-  const model = aiConfig.model || 'claude-3-5-sonnet-20241022';
-  const url = `${aiConfig.baseUrl || 'https://api.anthropic.com/v1'}/messages`;
+const callAnthropic = async ({ systemPrompt, userPrompt, apiKey, model, baseUrl }) => {
+  const resolvedModel = model || AI_PROVIDERS.anthropic.defaultModel;
+  const endpointBase = (baseUrl || AI_PROVIDERS.anthropic.endpoint).replace(/\/+$/, '');
+  const url = `${endpointBase}/messages`;
 
   const payload = {
-    model,
+    model: resolvedModel,
     max_tokens: 4096,
     system: systemPrompt,
     messages: [{ role: 'user', content: userPrompt }],
@@ -139,7 +172,7 @@ const callAnthropic = async ({ systemPrompt, userPrompt }) => {
 
   const headers = {
     'Content-Type': 'application/json',
-    'x-api-key': aiConfig.apiKey,
+    'x-api-key': apiKey,
     'anthropic-version': '2023-06-01'
   };
 
@@ -157,91 +190,215 @@ const callAnthropic = async ({ systemPrompt, userPrompt }) => {
 };
 
 /**
- * Main AI Dispatcher
+ * Invokes a single AI provider candidate.
  */
-export const requestAiConversion = async ({ systemPrompt, userPrompt }) => {
-  const provider = aiConfig.provider;
+const invokeProviderCandidate = async ({ candidate, systemPrompt, userPrompt, allowRetry }) => {
+  const provider = (candidate.provider || '').toLowerCase();
+  const providerMeta = AI_PROVIDERS[provider];
 
-  // Check if AI provider key is configured (except for local ollama)
-  if (provider !== 'ollama' && (!aiConfig.apiKey || aiConfig.apiKey.trim() === '')) {
+  if (!providerMeta) {
+    throw new ApiError(400, `Unsupported AI provider specified: "${provider}"`, 'UNSUPPORTED_AI_PROVIDER');
+  }
+
+  if (providerMeta.requiresKey && (!candidate.apiKey || candidate.apiKey.trim() === '')) {
+    throw new ApiError(400, `Missing API key for provider "${providerMeta.name}".`, 'MISSING_API_KEY');
+  }
+
+  if (provider === 'gemini') {
+    return await callGemini({
+      systemPrompt,
+      userPrompt,
+      apiKey: candidate.apiKey,
+      model: candidate.model || providerMeta.defaultModel,
+      baseUrl: candidate.baseUrl,
+      allowRetry
+    });
+  }
+
+  if (provider === 'anthropic') {
+    return await callAnthropic({
+      systemPrompt,
+      userPrompt,
+      apiKey: candidate.apiKey,
+      model: candidate.model || providerMeta.defaultModel,
+      baseUrl: candidate.baseUrl
+    });
+  }
+
+  if (providerMeta.protocol === 'openai') {
+    const endpoint = provider === 'custom'
+      ? candidate.baseUrl
+      : (candidate.baseUrl || providerMeta.endpoint);
+
+    if (!endpoint) {
+      throw new ApiError(400, 'Custom AI provider selected, but Base URL is not configured.', 'AI_CONFIG_ERROR');
+    }
+
+    return await callOpenAICompatible({
+      systemPrompt,
+      userPrompt,
+      apiKey: candidate.apiKey,
+      model: candidate.model || providerMeta.defaultModel,
+      endpoint,
+      defaultModel: providerMeta.defaultModel
+    });
+  }
+
+  throw new ApiError(400, `Unsupported AI provider protocol for "${provider}"`, 'UNSUPPORTED_AI_PROVIDER');
+};
+
+const normalizeUserApiKeys = (apiKeys = []) => {
+  if (!Array.isArray(apiKeys)) return [];
+
+  return apiKeys
+    .filter((item) => item && typeof item.apiKey === 'string' && item.apiKey.trim().length > 0)
+    .map((item, idx) => {
+      const provider = String(item.provider || '').trim().toLowerCase();
+      const providerMeta = AI_PROVIDERS[provider];
+      const resolvedModel =
+        typeof item.model === 'string' && item.model.trim()
+          ? item.model.trim()
+          : getDefaultModelForProvider(provider);
+
+      return {
+        provider,
+        apiKey: item.apiKey.trim(),
+        model: resolvedModel,
+        baseUrl: provider === 'custom' && typeof item.baseUrl === 'string' ? item.baseUrl.trim() : '',
+        label:
+          typeof item.label === 'string' && item.label.trim()
+            ? item.label.trim()
+            : `${providerMeta?.name || provider} #${idx + 1}`,
+        source: 'user'
+      };
+    });
+};
+
+const extractSanitizedFailure = (err, candidate) => {
+  if (err instanceof ApiError) {
+    return {
+      status: err.statusCode,
+      code: err.code,
+      reason: sanitizeErrorMessage(err.message, candidate.apiKey)
+    };
+  }
+
+  if (err.code === 'ECONNABORTED' || err.message?.includes('timeout')) {
+    return {
+      status: 504,
+      code: 'AI_TIMEOUT',
+      reason: `Request timed out after ${aiConfig.timeoutMs / 1000}s`
+    };
+  }
+
+  const rawMsg =
+    err.response?.data?.error?.message ||
+    err.response?.data?.message ||
+    err.message ||
+    'Unknown communication error';
+
+  return {
+    status: err.response?.status || 502,
+    code: 'AI_COMMUNICATION_ERROR',
+    reason: sanitizeErrorMessage(rawMsg, candidate.apiKey)
+  };
+};
+
+/**
+ * Executes an async operation across an ordered list of API key candidates,
+ * falling back to the next key on any failure.
+ */
+export const runWithApiKeyFallback = async (candidates, invokeCandidate) => {
+  const failedAttempts = [];
+  const allowRetry = candidates.length === 1;
+
+  for (let i = 0; i < candidates.length; i++) {
+    const candidate = candidates[i];
+    const providerMeta = AI_PROVIDERS[candidate.provider];
+    const resolvedModel = candidate.model || getDefaultModelForProvider(candidate.provider);
+
+    try {
+      const result = await invokeCandidate(candidate, { allowRetry, attemptIndex: i });
+      return {
+        result,
+        meta: {
+          provider: candidate.provider,
+          providerName: providerMeta?.name || candidate.provider,
+          model: resolvedModel,
+          label: candidate.label || providerMeta?.name || candidate.provider,
+          attemptNumber: i + 1,
+          totalKeysTried: i + 1,
+          totalKeysAvailable: candidates.length,
+          fallbackUsed: i > 0,
+          usedUserKeys: candidate.source === 'user',
+          failedAttempts
+        }
+      };
+    } catch (err) {
+      const failure = extractSanitizedFailure(err, candidate);
+      const masked = maskApiKey(candidate.apiKey);
+
+      failedAttempts.push({
+        attempt: i + 1,
+        provider: candidate.provider,
+        providerName: providerMeta?.name || candidate.provider,
+        label: candidate.label || providerMeta?.name || candidate.provider,
+        maskedKey: masked,
+        model: resolvedModel,
+        ...failure
+      });
+
+      console.warn(
+        `[AI Fallback] Key #${i + 1} (${candidate.provider}${masked ? ` ${masked}` : ''}) failed (${failure.status}): ${failure.reason}`
+      );
+    }
+  }
+
+  throw new ApiError(
+    502,
+    'All API keys failed. Please check your API keys.',
+    'ALL_API_KEYS_FAILED',
+    {
+      totalAttempts: failedAttempts.length,
+      attempts: failedAttempts
+    }
+  );
+};
+
+/**
+ * Main AI Dispatcher with automatic sequential API key fallback
+ */
+export const requestAiConversion = async ({
+  systemPrompt,
+  userPrompt,
+  apiKeys = [],
+  validateResponse = null
+}) => {
+  const userCandidates = normalizeUserApiKeys(apiKeys);
+  const usingUserKeys = userCandidates.length > 0;
+  const candidates = usingUserKeys
+    ? userCandidates
+    : getServerKeyCandidates().map((k) => ({ ...k, source: 'server' }));
+
+  if (candidates.length === 0) {
     throw new ApiError(
       503,
-      `AI Provider '${provider}' is not configured. Please set AI_API_KEY in your server environment variables (.env).`,
+      'No AI API keys are configured. Please add your API keys in the frontend or configure AI_API_KEY on the server. Please check your API keys.',
       'AI_PROVIDER_NOT_CONFIGURED',
       {
-        provider,
-        instructions: 'Add AI_API_KEY to server/.env and restart the PolyCode backend service.'
+        provider: aiConfig.provider,
+        instructions: 'Add API keys via the API Keys panel in the UI or configure AI_API_KEY in .env.'
       }
     );
   }
 
-  try {
-    switch (provider) {
-      case 'gemini':
-        return await callGemini({ systemPrompt, userPrompt });
-
-      case 'openai':
-        return await callOpenAICompatible({
-          systemPrompt,
-          userPrompt,
-          endpoint: 'https://api.openai.com/v1/chat/completions',
-          defaultModel: 'gpt-4o-mini'
-        });
-
-      case 'groq':
-        return await callOpenAICompatible({
-          systemPrompt,
-          userPrompt,
-          endpoint: 'https://api.groq.com/openai/v1/chat/completions',
-          defaultModel: 'llama-3.3-70b-versatile'
-        });
-
-      case 'anthropic':
-        return await callAnthropic({ systemPrompt, userPrompt });
-
-      case 'ollama':
-        return await callOpenAICompatible({
-          systemPrompt,
-          userPrompt,
-          endpoint: aiConfig.baseUrl || 'http://localhost:11434/v1/chat/completions',
-          defaultModel: aiConfig.model || 'codellama'
-        });
-
-      case 'custom':
-        if (!aiConfig.baseUrl) {
-          throw new ApiError(500, 'Custom AI provider selected, but AI_BASE_URL is not configured.', 'AI_CONFIG_ERROR');
-        }
-        return await callOpenAICompatible({
-          systemPrompt,
-          userPrompt,
-          endpoint: aiConfig.baseUrl,
-          defaultModel: aiConfig.model || 'default'
-        });
-
-      default:
-        throw new ApiError(400, `Unsupported AI provider specified: "${provider}"`, 'UNSUPPORTED_AI_PROVIDER');
-    }
-  } catch (error) {
-    if (error instanceof ApiError) {
-      throw error;
-    }
-
-    if (error.code === 'ECONNABORTED' || error.message?.includes('timeout')) {
-      throw new ApiError(
-        504,
-        `AI conversion request timed out after ${aiConfig.timeoutMs / 1000} seconds. Please try with a smaller code snippet.`,
-        'AI_TIMEOUT'
-      );
-    }
-
-    const axiosMsg = error.response?.data?.error?.message || error.response?.data?.message || error.message;
-    const axiosStatus = error.response?.status || 502;
-
-    throw new ApiError(
-      axiosStatus >= 400 && axiosStatus < 500 ? 502 : axiosStatus,
-      `AI Provider (${provider}) communication error: ${axiosMsg}`,
-      'AI_COMMUNICATION_ERROR',
-      { provider, originalError: axiosMsg }
-    );
-  }
+  return await runWithApiKeyFallback(candidates, async (candidate, { allowRetry }) => {
+    const rawOutput = await invokeProviderCandidate({
+      candidate,
+      systemPrompt,
+      userPrompt,
+      allowRetry
+    });
+    return typeof validateResponse === 'function' ? validateResponse(rawOutput) : rawOutput;
+  });
 };

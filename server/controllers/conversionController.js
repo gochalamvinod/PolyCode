@@ -5,7 +5,7 @@ import { ApiResponse } from '../utils/ApiResponse.js';
 
 export const convertCode = async (req, res, next) => {
   try {
-    const { sourceLanguage, targetLanguage, sourceCode, settings, additionalInstructions } = req.body;
+    const { sourceLanguage, targetLanguage, sourceCode, settings, additionalInstructions, apiKeys } = req.body;
     const userId = req.user ? req.user._id : null;
 
     const result = await processCodeConversion({
@@ -14,6 +14,7 @@ export const convertCode = async (req, res, next) => {
       sourceCode,
       settings,
       additionalInstructions,
+      apiKeys,
       userId
     });
 

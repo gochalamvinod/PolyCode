@@ -1,13 +1,21 @@
 import { api } from './api';
 
 export const conversionService = {
-  async convertCode({ sourceLanguage, targetLanguage, sourceCode, settings, additionalInstructions }) {
+  async convertCode({
+    sourceLanguage,
+    targetLanguage,
+    sourceCode,
+    settings,
+    additionalInstructions,
+    apiKeys = []
+  }) {
     return await api.post('/conversions', {
       sourceLanguage,
       targetLanguage,
       sourceCode,
       settings,
-      additionalInstructions
+      additionalInstructions,
+      ...(Array.isArray(apiKeys) && apiKeys.length > 0 ? { apiKeys } : {})
     });
   },
 

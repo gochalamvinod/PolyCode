@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArrowLeftRight, Settings, RotateCcw, Play, Sparkles } from 'lucide-react';
+import { ArrowLeftRight, Settings, RotateCcw, Play, Sparkles, KeyRound } from 'lucide-react';
 import { SUPPORTED_LANGUAGES, getLanguageById } from '../../config/languages';
 import { LanguageIcon } from '../common/LanguageIcon';
 
@@ -10,6 +10,8 @@ export const ConversionControls = ({
   onTargetLanguageChange,
   onSwapLanguages,
   onOpenSettings,
+  onOpenApiKeys,
+  activeApiKeyCount = 0,
   onClearAll,
   onLoadSample,
   onConvert,
@@ -90,6 +92,22 @@ export const ConversionControls = ({
 
       {/* Right: Actions */}
       <div className="flex items-center gap-2">
+        {onOpenApiKeys && (
+          <button
+            onClick={onOpenApiKeys}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-750 border border-slate-200 dark:border-slate-700 transition-all shadow-xs"
+            title="Configure API keys & fallback priority"
+          >
+            <KeyRound className={`w-3.5 h-3.5 ${activeApiKeyCount > 0 ? 'text-emerald-500' : 'text-amber-500'}`} />
+            <span className="hidden md:inline">API Keys</span>
+            {activeApiKeyCount > 0 && (
+              <span className="px-1.5 py-0 rounded-full text-[10px] font-mono font-bold bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 border border-emerald-300/60 dark:border-emerald-800/60">
+                {activeApiKeyCount}
+              </span>
+            )}
+          </button>
+        )}
+
         <button
           onClick={onOpenSettings}
           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-750 border border-slate-200 dark:border-slate-700 transition-all shadow-xs"

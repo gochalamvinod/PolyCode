@@ -1,8 +1,90 @@
 import { z } from 'zod';
-import { aiConfig } from '../config/aiConfig.js';
+import { aiConfig, USER_CONFIGURABLE_PROVIDERS } from '../config/aiConfig.js';
 import { SUPPORTED_LANGUAGES } from '../config/languages.js';
 
 const validLanguageIds = SUPPORTED_LANGUAGES.map((l) => l.id);
+
+const isPrivateOrMetadataHost = (hostname) => {
+  const host = hostname.toLowerCase();
+  if (
+    host === '169.254.169.254' ||
+    host === 'metadata.google.internal' ||
+    host.startsWith('169.254.')
+  ) {
+    return true;
+  }
+
+  if (process.env.NODE_ENV === 'production') {
+    if (
+      host === 'localhost' ||
+      host === '0.0.0.0' ||
+      host === '::1' ||
+      host === '[::1]' ||
+      host.startsWith('127.') ||
+      host.startsWith('10.') ||
+      host.startsWith('192.168.') ||
+      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host) ||
+      host.startsWith('fc00:') ||
+      host.startsWith('fe80:')
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+};
+
+const isValidCustomBaseUrl = (value) => {
+  try {
+    const parsed = new URL(value);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return false;
+    }
+    if (process.env.NODE_ENV === 'production' && parsed.protocol !== 'https:') {
+      return false;
+    }
+    return !isPrivateOrMetadataHost(parsed.hostname);
+  } catch {
+    return false;
+  }
+};
+
+const apiKeyItemSchema = z
+  .object({
+    provider: z.preprocess(
+      (val) => (typeof val === 'string' ? val.trim().toLowerCase() : val),
+      z.enum(USER_CONFIGURABLE_PROVIDERS, {
+        errorMap: () => ({
+          message: `Unsupported AI provider. Must be one of: ${USER_CONFIGURABLE_PROVIDERS.join(', ')}`
+        })
+      })
+    ),
+    apiKey: z
+      .string({ required_error: 'API key is required' })
+      .trim()
+      .min(1, 'API key cannot be empty')
+      .max(500, 'API key exceeds maximum allowed length'),
+    model: z.string().trim().max(120).optional().default(''),
+    baseUrl: z.string().trim().max(500).optional().default(''),
+    label: z.string().trim().max(80).optional().default('')
+  })
+  .superRefine((item, ctx) => {
+    if (item.provider === 'custom') {
+      if (!item.baseUrl) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['baseUrl'],
+          message: 'Base URL is required for custom AI providers'
+        });
+      } else if (!isValidCustomBaseUrl(item.baseUrl)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['baseUrl'],
+          message: 'Invalid or disallowed custom AI base URL'
+        });
+      }
+    }
+  });
 
 export const conversionSchema = z
   .object({
@@ -43,7 +125,12 @@ export const conversionSchema = z
       })
       .optional()
       .default({}),
-    additionalInstructions: z.string().max(1000).optional().default('')
+    additionalInstructions: z.string().max(1000).optional().default(''),
+    apiKeys: z
+      .array(apiKeyItemSchema)
+      .max(30, 'A maximum of 30 API keys can be supplied per request')
+      .optional()
+      .default([])
   })
   .refine((data) => data.sourceLanguage !== data.targetLanguage, {
     message: 'Source and target programming languages must be different',

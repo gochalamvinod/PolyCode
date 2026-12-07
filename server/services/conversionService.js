@@ -9,6 +9,7 @@ export const processCodeConversion = async ({
   sourceCode,
   settings = {},
   additionalInstructions = '',
+  apiKeys = [],
   userId = null
 }) => {
   // Step 1: Validate request input
@@ -23,11 +24,13 @@ export const processCodeConversion = async ({
     additionalInstructions
   });
 
-  // Step 3: Request conversion from AI provider
-  const rawAiResult = await requestAiConversion({ systemPrompt, userPrompt });
-
-  // Step 4: Validate structured response
-  const validatedAiOutput = validateAiResponseStructure(rawAiResult);
+  // Step 3 & 4: Request conversion from AI provider (with sequential API key fallback) & validate output
+  const { result: validatedAiOutput, meta: aiMetadata } = await requestAiConversion({
+    systemPrompt,
+    userPrompt,
+    apiKeys,
+    validateResponse: validateAiResponseStructure
+  });
 
   // Step 5: Heuristic target syntax verification
   const syntaxCheck = validateTargetSyntax(validatedAiOutput.convertedCode, targetLanguage);
@@ -50,7 +53,8 @@ export const processCodeConversion = async ({
     confidence: validatedAiOutput.confidence,
     conversionStatus: 'completed',
     settings,
-    syntaxValid: syntaxCheck.isValid
+    syntaxValid: syntaxCheck.isValid,
+    aiMetadata
   };
 
   // Step 6: If user is authenticated, persist into MongoDB

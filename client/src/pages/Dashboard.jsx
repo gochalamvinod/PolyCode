@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useLocation } from 'react-router-dom';
 import { SourceEditor } from '../components/editor/SourceEditor';
 import { TargetEditor } from '../components/editor/TargetEditor';
@@ -6,11 +6,18 @@ import { ConversionControls } from '../components/conversion/ConversionControls'
 import { ConversionResult } from '../components/conversion/ConversionResult';
 import { ConversionSettingsModal } from '../components/conversion/ConversionSettingsModal';
 import { SaveProjectModal } from '../components/conversion/SaveProjectModal';
+import { ApiKeysModal } from '../components/conversion/ApiKeysModal';
 import { SUPPORTED_LANGUAGES, getLanguageById } from '../config/languages';
+import { getProviderMeta } from '../config/aiProviders';
+import {
+  loadStoredApiKeys,
+  saveStoredApiKeys,
+  getActiveApiKeysPayload
+} from '../utils/apiKeysStorage';
 import { conversionService } from '../services/conversionService';
 import { useToast } from '../context/ToastContext';
 import { useAuth } from '../context/AuthContext';
-import { AlertCircle, RefreshCw } from 'lucide-react';
+import { AlertCircle, RefreshCw, KeyRound } from 'lucide-react';
 import { Button } from '../components/common/Button';
 
 export const Dashboard = () => {
@@ -33,7 +40,9 @@ export const Dashboard = () => {
 
   // Settings & Modals
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isApiKeysOpen, setIsApiKeysOpen] = useState(false);
   const [isSaveModalOpen, setIsSaveModalOpen] = useState(false);
+  const [userApiKeys, setUserApiKeys] = useState(() => loadStoredApiKeys());
   const [settings, setSettings] = useState({
     conversionStyle: 'idiomatic',
     conversionDetail: 'detailed',
@@ -41,6 +50,20 @@ export const Dashboard = () => {
     addComments: true
   });
   const [additionalInstructions, setAdditionalInstructions] = useState('');
+
+  const activeApiKeys = useMemo(() => getActiveApiKeysPayload(userApiKeys), [userApiKeys]);
+
+  const handleSaveApiKeys = (updatedKeys) => {
+    const saved = saveStoredApiKeys(updatedKeys);
+    setUserApiKeys(saved);
+    setApiError(null);
+    const activeCount = getActiveApiKeysPayload(saved).length;
+    success(
+      activeCount > 0
+        ? `Saved ${activeCount} active API ${activeCount === 1 ? 'key' : 'keys'} for automatic fallback`
+        : 'Cleared user API keys (using server default if configured)'
+    );
+  };
 
   // Initialize with starter code or location state (from History / Projects)
   useEffect(() => {
@@ -115,13 +138,21 @@ export const Dashboard = () => {
         targetLanguage,
         sourceCode,
         settings,
-        additionalInstructions
+        additionalInstructions,
+        apiKeys: activeApiKeys
       });
 
       if (response?.data) {
         setConvertedCode(response.data.convertedCode);
         setConversionResult(response.data);
-        success(`Transpiled to ${response.data.targetName}`);
+        const meta = response.data.aiMetadata;
+        if (meta?.fallbackUsed) {
+          success(
+            `Transpiled to ${response.data.targetName} using fallback key #${meta.attemptNumber} (${meta.providerName})`
+          );
+        } else {
+          success(`Transpiled to ${response.data.targetName}`);
+        }
       }
     } catch (err) {
       setApiError(err);
@@ -129,7 +160,7 @@ export const Dashboard = () => {
     } finally {
       setIsConverting(false);
     }
-  }, [sourceCode, sourceLanguage, targetLanguage, settings, additionalInstructions, isConverting, success, error, warning]);
+  }, [sourceCode, sourceLanguage, targetLanguage, settings, additionalInstructions, activeApiKeys, isConverting, success, error, warning]);
 
   // Keyboard shortcut listener (Ctrl + Enter to convert)
   useEffect(() => {
@@ -162,6 +193,8 @@ export const Dashboard = () => {
         }}
         onSwapLanguages={handleSwapLanguages}
         onOpenSettings={() => setIsSettingsOpen(true)}
+        onOpenApiKeys={() => setIsApiKeysOpen(true)}
+        activeApiKeyCount={activeApiKeys.length}
         onClearAll={handleClearAll}
         onLoadSample={handleLoadSample}
         onConvert={handleConvert}
@@ -171,24 +204,48 @@ export const Dashboard = () => {
 
       {/* Error Notice */}
       {apiError && (
-        <div className="p-3.5 rounded-lg border border-rose-800/60 bg-rose-950/30 text-rose-200 text-xs flex flex-col sm:flex-row items-start justify-between gap-3 animate-fade-in">
-          <div className="flex items-start gap-2.5">
-            <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
-            <div className="space-y-0.5">
-              <h4 className="font-semibold text-rose-100">Conversion Discrepancy</h4>
-              <p className="text-zinc-300">
+        <div className="p-3.5 rounded-lg border border-rose-300 dark:border-rose-800/60 bg-rose-50 dark:bg-rose-950/30 text-rose-900 dark:text-rose-200 text-xs flex flex-col sm:flex-row items-start justify-between gap-3 animate-fade-in">
+          <div className="flex items-start gap-2.5 flex-1">
+            <AlertCircle className="w-4 h-4 text-rose-500 dark:text-rose-400 shrink-0 mt-0.5" />
+            <div className="space-y-1.5 flex-1">
+              <h4 className="font-semibold text-rose-950 dark:text-rose-100">
+                {apiError.code === 'ALL_API_KEYS_FAILED' || apiError.code === 'AI_PROVIDER_NOT_CONFIGURED'
+                  ? 'API Key Issue'
+                  : 'Conversion Discrepancy'}
+              </h4>
+              <p className="text-rose-800 dark:text-zinc-300">
                 {apiError.message || 'An error occurred during conversion.'}
               </p>
+              {Array.isArray(apiError.details?.attempts) && apiError.details.attempts.length > 0 && (
+                <ul className="mt-1.5 space-y-1 text-[11px] font-mono text-rose-700 dark:text-rose-300/90 bg-white/60 dark:bg-black/25 p-2 rounded-md border border-rose-200 dark:border-rose-900/50">
+                  {apiError.details.attempts.map((attempt) => (
+                    <li key={attempt.attempt}>
+                      #{attempt.attempt} {attempt.providerName || attempt.provider}
+                      {attempt.maskedKey ? ` (${attempt.maskedKey})` : ''}: {attempt.reason}
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
           </div>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={handleConvert}
-            leftIcon={<RefreshCw className="w-3.5 h-3.5" />}
-          >
-            Retry
-          </Button>
+          <div className="flex items-center gap-2 shrink-0">
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => setIsApiKeysOpen(true)}
+              leftIcon={<KeyRound className="w-3.5 h-3.5" />}
+            >
+              API Keys
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={handleConvert}
+              leftIcon={<RefreshCw className="w-3.5 h-3.5" />}
+            >
+              Retry
+            </Button>
+          </div>
         </div>
       )}
 
@@ -229,11 +286,36 @@ export const Dashboard = () => {
           <span className="text-slate-300 dark:text-slate-700">|</span>
           <span>Spaces: 4</span>
           <span className="text-slate-300 dark:text-slate-700">|</span>
-          <span className="text-blue-600 dark:text-blue-400 font-semibold">Gemini 3.1 Flash Lite</span>
+          <button
+            type="button"
+            onClick={() => setIsApiKeysOpen(true)}
+            className="inline-flex items-center gap-1.5 text-blue-600 dark:text-blue-400 hover:underline font-semibold"
+            title="Manage API keys and fallback order"
+          >
+            <KeyRound className="w-3 h-3" />
+            {activeApiKeys.length > 0 ? (
+              <span>
+                {activeApiKeys.length} {activeApiKeys.length === 1 ? 'Key' : 'Keys'}:{' '}
+                {getProviderMeta(activeApiKeys[0].provider).shortName}
+                {activeApiKeys.length > 1 ? ` +${activeApiKeys.length - 1}` : ''}
+              </span>
+            ) : (
+              <span>
+                {conversionResult?.aiMetadata?.providerName || 'Server AI (Click to Add Keys)'}
+              </span>
+            )}
+          </button>
         </div>
       </div>
 
       {/* Modals */}
+      <ApiKeysModal
+        isOpen={isApiKeysOpen}
+        onClose={() => setIsApiKeysOpen(false)}
+        apiKeys={userApiKeys}
+        onSaveApiKeys={handleSaveApiKeys}
+      />
+
       <ConversionSettingsModal
         isOpen={isSettingsOpen}
         onClose={() => setIsSettingsOpen(false)}

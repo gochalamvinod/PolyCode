@@ -23,7 +23,8 @@ export const ConversionResult = ({ result }) => {
     confidence = 'high',
     syntaxValid = true,
     sourceName,
-    targetName
+    targetName,
+    aiMetadata = null
   } = result;
 
   const tabs = [
@@ -97,7 +98,7 @@ export const ConversionResult = ({ result }) => {
               <div className="text-xs font-medium text-slate-900 dark:text-slate-100 leading-relaxed">
                 {summary || 'Code translated successfully.'}
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 text-[11px]">
+              <div className={`grid grid-cols-1 ${aiMetadata ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-3 pt-1 text-[11px]`}>
                 <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-center justify-between">
                   <span className="text-slate-500">Target Language:</span>
                   <span className="font-mono text-slate-800 dark:text-slate-200 font-semibold">{targetName}</span>
@@ -108,6 +109,15 @@ export const ConversionResult = ({ result }) => {
                     {syntaxValid ? 'Verified Balanced' : 'Check Brackets'}
                   </span>
                 </div>
+                {aiMetadata && (
+                  <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+                    <span className="text-slate-500 shrink-0">AI Engine:</span>
+                    <span className="font-mono text-slate-800 dark:text-slate-200 font-semibold truncate">
+                      {aiMetadata.providerName}
+                      {aiMetadata.fallbackUsed ? ` (Fallback #${aiMetadata.attemptNumber})` : ''}
+                    </span>
+                  </div>
+                )}
               </div>
             </div>
           )}
